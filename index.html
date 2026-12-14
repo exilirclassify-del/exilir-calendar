@@ -2,6 +2,10 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
+  <script>
+    /* Exilir Classify hand-off (#classify=<token>): keep the token in memory only and take it out of the address before anything else loads. */
+    (function(){var m=/^#classify=([0-9a-f]{40})$/.exec(location.hash||""),tk=null;if(m){tk=m[1];try{history.replaceState(history.state,"",location.pathname+location.search);}catch(e){}}window.takeClassifyHandoff=function(){var x=tk;tk=null;return x;};})();
+  </script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Exilir Calendar — Free Scheduling Tool</title>
   <meta name="description" content="A free calendar and appointment scheduler by Exilir LLC. Syncs with Google Calendar and Outlook." />
@@ -91,6 +95,80 @@ function googleCalUrl(a){var t=eventTimes(a);if(!t)return null;var u="https://ca
 function outlookCalUrl(a){var t=eventTimes(a);if(!t)return null;var u="https://outlook.live.com/calendar/0/action/compose?path=%2Fcalendar%2Faction%2Fcompose&rru=addevent&subject="+encodeURIComponent(a.title)+"&startdt="+t.os+"&enddt="+t.oe;if(t.allDay)u+="&allday=true";if(a.notes)u+="&body="+encodeURIComponent(a.notes);return u;}
 function downloadEventICS(a){var ics=generateICS([a]);var b=new Blob([ics],{type:"text/calendar;charset=utf-8;"});var u=URL.createObjectURL(b);var el=document.createElement("a");el.href=u;el.download=(a.title||"appointment").replace(/[^a-z0-9]+/gi,"-").toLowerCase()+".ics";el.click();URL.revokeObjectURL(u);}
 function genFeedToken(){var a=new Uint8Array(20);crypto.getRandomValues(a);return Array.from(a,b=>b.toString(16).padStart(2,"0")).join("");}
+
+/* ─── Exilir Classify reminders: read only, kept in memory, never appointments ─── */
+const CLS_FEED="https://exilir.net/api/reminder-feed/";
+const CLS_DIR="https://exilir.net/classify/app/contact-directory.html";
+const CLS_TOKEN_RE=/^[0-9a-f]{40}$/;
+const CLS_REPEATS=["daily","weekly","monthly","yearly"];
+const CLS_MAX=2000;
+function localDayStr(d){var p=n=>String(n).padStart(2,"0");return d.getFullYear()+"-"+p(d.getMonth()+1)+"-"+p(d.getDate());}
+function clsRealDate(s){if(typeof s!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(s))return null;var y=+s.slice(0,4),m=+s.slice(5,7),d=+s.slice(8,10),x=new Date(y,m-1,d);return x.getFullYear()===y&&x.getMonth()===m-1&&x.getDate()===d?s:null;}
+function cleanReminders(list){var out=[],seen=Object.create(null);if(!Array.isArray(list))return out;for(var i=0;i<list.length&&out.length<CLS_MAX;i++){var x=list[i];if(!x||typeof x!=="object")continue;var date=clsRealDate(x.date);if(!date)continue;var time=typeof x.time==="string"&&/^([01]\d|2[0-3]):[0-5]\d$/.test(x.time)?x.time:null;var id=String(typeof x.id==="string"||typeof x.id==="number"?x.id:"r"+i).slice(0,200);while(seen[id])id+="~";seen[id]=1;out.push({id:id,date:date,time:time,contact:typeof x.contact==="string"?x.contact.slice(0,200):"",note:typeof x.note==="string"?x.note.slice(0,500):"",repeat:CLS_REPEATS.indexOf(x.repeat)>=0?x.repeat:"none",projected:x.projected===true,contactId:typeof x.contactId==="string"&&/^[A-Za-z0-9_-]{1,64}$/.test(x.contactId)?x.contactId:null});}out.sort((a,b)=>{var ka=a.date+(a.time||""),kb=b.date+(b.time||"");return ka<kb?-1:ka>kb?1:0;});return out;}
+function clsLabel(r){var c=r.contact.trim(),n=r.note.trim();if(!c)return n||"Reminder";return c+": "+(n||"Reminder");}
+function clsTime(r){if(!r.time)return"All day";return new Date(2000,0,1,+r.time.slice(0,2),+r.time.slice(3,5)).toLocaleTimeString("en-US",{hour:"numeric",minute:"2-digit"});}
+function clsDate(s){return new Date(+s.slice(0,4),+s.slice(5,7)-1,+s.slice(8,10)).toLocaleDateString("en-US",{weekday:"short",month:"short",day:"numeric"});}
+function clsLink(r){return r.contactId?CLS_DIR+"?view="+encodeURIComponent(r.contactId):null;}
+function clsColor(t){return t===TH.dark?"#2dd4bf":"#0f766e";}
+function BellIcon({size,color}){return(<svg width={size} height={size} viewBox="0 0 24 24" fill={color} aria-hidden="true" style={{flexShrink:0,display:"block"}}><path d="M12 2a6 6 0 0 0-6 6v4.2l-1.7 3.4A1 1 0 0 0 5.2 17h13.6a1 1 0 0 0 .9-1.4L18 12.2V8a6 6 0 0 0-6-6z"/><path d="M9.5 18.5a2.5 2.5 0 0 0 5 0z"/></svg>);}
+function clsTag(t,warn){return{fontSize:10,fontWeight:600,padding:"1px 7px",borderRadius:10,background:warn?t.conflictBg:t.cardAlt,color:warn?t.conflictText:t.textMuted,border:"1px solid "+(warn?t.conflictBorder:t.border),whiteSpace:"nowrap"};}
+function clsBtn(t,primary){return{fontSize:12,fontWeight:600,color:primary?"#fff":t.textMuted,background:primary?"#3b82f6":t.toggleBg,border:"none",borderRadius:8,padding:"8px 14px",cursor:"pointer",fontFamily:"'DM Sans',sans-serif"};}
+
+/* One reminder in the month view's selected-day list (no Edit / Delete: they belong to Exilir Classify) */
+function ReminderRow({r,t,today}){
+  var od=!r.projected&&r.date<today,lk=clsLink(r),c=clsColor(t);
+  return(<div data-cls="day-reminder" style={{display:"flex",alignItems:"flex-start",gap:10,padding:"8px 0",borderBottom:"1px solid "+t.borderLight}}>
+    <span style={{marginTop:2}}><BellIcon size={12} color={c}/></span>
+    <div style={{display:"flex",flexDirection:"column",flex:1,minWidth:0}}>
+      <span style={{fontSize:13,fontWeight:600,color:t.textSec,overflowWrap:"anywhere",whiteSpace:"pre-line"}}>{clsLabel(r)}</span>
+      <span style={{fontSize:12,color:t.textFaint,marginTop:2,display:"flex",flexWrap:"wrap",alignItems:"center",gap:6}}><span>{clsTime(r)}</span>{r.repeat!=="none"&&<span style={clsTag(t,false)}>{"repeats "+r.repeat}</span>}{od&&<span style={clsTag(t,true)}>overdue</span>}</span>
+      {lk&&<a href={lk} target="_blank" rel="noopener noreferrer" style={{fontSize:12,fontWeight:600,color:c,textDecoration:"none",marginTop:3,alignSelf:"flex-start"}}>Open in Exilir Classify</a>}
+    </div>
+  </div>);
+}
+
+/* Hand-off card shown after Exilir Classify's "Connect Exilir Calendar" button */
+function ClassifyConnectCard({t,user,ready,replacing,busy,err,onConnect,onLater,onSignIn}){
+  return(<div data-cls="connect" style={{background:t.card,borderRadius:16,padding:"16px 20px",marginBottom:20,boxShadow:t.shadow,border:"2px solid "+clsColor(t)}}>
+    <div style={{display:"flex",alignItems:"flex-start",gap:10}}><span style={{marginTop:2}}><BellIcon size={16} color={clsColor(t)}/></span><div style={{fontSize:14,fontWeight:600,color:t.text,lineHeight:1.4}}>Connect your Exilir Classify reminders? This calendar will show them, read only.</div></div>
+    {!user&&<p style={{fontSize:13,color:t.textMuted,marginTop:8}}>{window.firebaseReady?"Sign in first, then connect them here.":"Sign-in is not available right now, so they cannot be connected."}</p>}
+    {user&&!ready&&<p style={{fontSize:13,color:t.textMuted,marginTop:8}}>Checking your calendar{"…"}</p>}
+    {user&&ready&&replacing&&<p style={{fontSize:13,color:t.conflictText,background:t.conflictBg,borderRadius:8,padding:"8px 12px",marginTop:8}}>Another Exilir Classify link is already connected. Connecting this one replaces it.</p>}
+    {err&&<p style={{fontSize:13,color:t.conflictText,marginTop:8}}>Couldn't save the connection. Please try again.</p>}
+    <div style={{display:"flex",gap:8,marginTop:12,flexWrap:"wrap"}}>
+      {user?<button onClick={onConnect} disabled={!ready||busy} style={{...clsBtn(t,true),opacity:!ready||busy?0.6:1,cursor:!ready||busy?"default":"pointer"}}>Connect</button>:(window.firebaseReady&&<button onClick={onSignIn} style={clsBtn(t,true)}>Sign in with Google</button>)}
+      <button onClick={onLater} style={clsBtn(t,false)}>Not now</button>
+    </div>
+  </div>);
+}
+
+/* "Exilir Classify reminders" card under the month view, only when connected */
+function ClassifyRemindersCard({t,data,state,loading,note,today,busy,onRefresh,onDisconnect}){
+  var[asking,setAsking]=useState(false),c=clsColor(t);
+  var up=data?data.items.filter(r=>r.date>=today):[],next=up.slice(0,5);
+  var box={fontSize:13,borderRadius:10,padding:"10px 14px",marginBottom:12};
+  return(<div data-cls="card" style={{background:t.card,borderRadius:16,padding:20,marginBottom:24,boxShadow:t.shadow}}>
+    <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:12,flexWrap:"wrap"}}><BellIcon size={16} color={c}/><span style={{fontSize:14,fontWeight:700,color:t.text}}>Exilir Classify reminders</span><span style={{fontSize:12,color:t.textFaint}}>{"—"} read only</span></div>
+    {state==="gone"?(<div>
+      <div style={{...box,background:t.conflictBg,border:"1px solid "+t.conflictBorder,color:t.conflictText,fontWeight:500}}>The link was turned off or replaced in Exilir Classify.</div>
+      <button onClick={onDisconnect} disabled={busy} style={clsBtn(t,true)}>Remove connection</button>
+    </div>):(<div>
+      {loading&&!data&&<div style={{fontSize:13,color:t.textFaint,marginBottom:12}}>Loading reminders{"…"}</div>}
+      {state==="error"&&<div style={{...box,background:t.cardAlt,color:t.textMuted}}>{data?"Couldn't refresh the reminders. Showing what was loaded earlier.":"Couldn't load the reminders right now. Try Refresh in a minute."}</div>}
+      {data&&(next.length>0?<div style={{marginBottom:10}}>{next.map(r=><div key={r.id} data-cls="next" style={{display:"flex",gap:12,padding:"8px 0",borderBottom:"1px solid "+t.borderLight}}>
+        <div style={{width:88,flexShrink:0}}><div style={{fontSize:12,fontWeight:600,color:t.textSec}}>{clsDate(r.date)}</div><div style={{fontSize:11,color:t.textFaint,marginTop:1}}>{clsTime(r)}</div></div>
+        <div style={{flex:1,minWidth:0}}>{r.contact.trim()&&<div style={{fontSize:13,fontWeight:600,color:t.textSec,overflowWrap:"anywhere"}}>{r.contact}</div>}<div style={{fontSize:12.5,color:t.textMuted,overflowWrap:"anywhere",whiteSpace:"pre-line"}}>{r.note.trim()||"Reminder"}</div></div>
+      </div>)}{up.length>5&&<div style={{fontSize:12,color:t.textFaint,fontWeight:600,paddingTop:8}}>{"+"+(up.length-5)+" more"}</div>}</div>:<div style={{fontSize:13,color:t.textGhost,fontStyle:"italic",marginBottom:10}}>No upcoming reminders.</div>)}
+      {data&&data.overdue>0&&<div style={{marginBottom:8}}><a href={CLS_DIR} target="_blank" rel="noopener noreferrer" style={{fontSize:13,fontWeight:600,color:t.conflictText,textDecoration:"none"}}>{data.overdue+" overdue in Exilir Classify"}</a></div>}
+      {data&&data.truncated&&<div style={{fontSize:12,color:t.textFaint,marginBottom:8}}>Exilir Classify has more reminders than this link sends, so some are not shown here.</div>}
+      {note&&<div style={{fontSize:12,color:t.textFaint,marginBottom:8}}>{note}</div>}
+      {asking?(<div style={{...box,background:t.cardAlt,marginBottom:0}}>
+        <div style={{color:t.textSec,marginBottom:10}}>Stop showing Exilir Classify reminders here? The link itself stays on in Exilir Classify.</div>
+        <div style={{display:"flex",gap:8,flexWrap:"wrap"}}><button onClick={()=>{setAsking(false);onDisconnect();}} disabled={busy} style={{...clsBtn(t,true),background:"#ef4444"}}>Disconnect</button><button onClick={()=>setAsking(false)} style={clsBtn(t,false)}>Cancel</button></div>
+      </div>):(<div style={{display:"flex",gap:8,flexWrap:"wrap",marginTop:4}}><button onClick={onRefresh} disabled={loading} style={clsBtn(t,false)}>{loading?"Refreshing…":"Refresh"}</button><button onClick={()=>setAsking(true)} style={clsBtn(t,false)}>Disconnect</button></div>)}
+    </div>)}
+  </div>);
+}
 
 function generateSampleAppointments(){var n=new Date(),ad=(d,x)=>{var r=new Date(d);r.setDate(r.getDate()+x);return r;},mk=(id,t,df,h,m,c,nt,rm)=>{var d=ad(n,df);d.setHours(0,0,0,0);return{id,title:t,date:d.toLocaleDateString("en-US",{weekday:"short",month:"short",day:"numeric",year:"numeric"}),time:new Date(2000,0,1,h,m).toLocaleTimeString("en-US",{hour:"numeric",minute:"2-digit"}),dateObj:d.toISOString(),timeHour:h+m/60,sortKey:d.getTime()+h*60+m,raw:t,category:c,notes:nt,reminder:rm};};return[mk(1,"Dentist Checkup",2,10,0,"medical","Annual cleaning","1h"),mk(2,"Team Standup",3,9,30,"work","Weekly sync","15m"),mk(3,"Lunch with Alex",5,12,0,"social","","30m"),mk(4,"Project Deadline",7,17,0,"work","Submit final report","1d"),mk(5,"Yoga Class",1,7,0,"personal","Bring mat","30m")];}
 const SAMPLE_APPOINTMENTS=generateSampleAppointments();
@@ -182,12 +260,13 @@ function CalendarPicker({value,onChange,onClose,t}){
 }
 
 /* ─── Month Calendar ─── */
-function MonthCalendar({appointments:ap,t,onEdit,onDelete}){
+function MonthCalendar({appointments:ap,reminders:rm,t,onEdit,onDelete}){
   var td=new Date(),[vy,sVy]=useState(td.getFullYear()),[vm,sVm]=useState(td.getMonth()),[sd,sSd]=useState(null);
   var dIM=new Date(vy,vm+1,0).getDate(),fd=new Date(vy,vm,1).getDay(),mn=new Date(vy,vm).toLocaleDateString("en-US",{month:"long",year:"numeric"});
   var pm=()=>{if(vm===0){sVm(11);sVy(vy-1);}else sVm(vm-1);sSd(null);},nm=()=>{if(vm===11){sVm(0);sVy(vy+1);}else sVm(vm+1);sSd(null);};
   var gT=()=>{sVy(td.getFullYear());sVm(td.getMonth());sSd(td.getDate());};
   var dm={};ap.forEach(a=>{if(!a.dateObj)return;var d=new Date(a.dateObj);if(d.getFullYear()===vy&&d.getMonth()===vm){var dy=d.getDate();if(!dm[dy])dm[dy]=[];dm[dy].push(a);}});
+  var rd={},tds=localDayStr(td);(rm||[]).forEach(r=>{if(+r.date.slice(0,4)===vy&&+r.date.slice(5,7)-1===vm){var dy=+r.date.slice(8,10);if(!rd[dy])rd[dy]=[];rd[dy].push(r);}});var dr=sd&&rd[sd]?rd[sd]:[];
   var cells=[];for(var i=0;i<fd;i++)cells.push(null);for(var dd=1;dd<=dIM;dd++)cells.push(dd);while(cells.length%7!==0)cells.push(null);
   var isT=d=>d&&vy===td.getFullYear()&&vm===td.getMonth()&&d===td.getDate();
   var da=sd&&dm[sd]?dm[sd]:[],mt=Object.values(dm).reduce((s,a)=>s+a.length,0);
@@ -195,16 +274,19 @@ function MonthCalendar({appointments:ap,t,onEdit,onDelete}){
     <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:8}}><button onClick={pm} style={{background:"none",border:"none",fontSize:24,color:t.textMuted,cursor:"pointer",padding:"4px 12px",borderRadius:8,fontWeight:600}}>{"\u2039"}</button><div style={{display:"flex",flexDirection:"column",alignItems:"center",gap:2}}><span style={{fontSize:17,fontWeight:700,color:t.text}}>{mn}</span>{mt>0&&<span style={{fontSize:11,color:t.textFaint,fontWeight:500}}>{mt+" event"+(mt!==1?"s":"")}</span>}</div><button onClick={nm} style={{background:"none",border:"none",fontSize:24,color:t.textMuted,cursor:"pointer",padding:"4px 12px",borderRadius:8,fontWeight:600}}>{"\u203A"}</button></div>
     <button onClick={gT} style={{display:"block",margin:"0 auto 14px",padding:"4px 14px",fontSize:12,fontWeight:600,color:"#3b82f6",background:t.badgeBg,border:"none",borderRadius:20,cursor:"pointer",fontFamily:"'DM Sans',sans-serif"}}>Today</button>
     <div style={{display:"grid",gridTemplateColumns:"repeat(7,1fr)",marginBottom:4}}>{["Sun","Mon","Tue","Wed","Thu","Fri","Sat"].map(d=><span key={d} style={{fontSize:10,fontWeight:600,color:t.textFaint,textAlign:"center",textTransform:"uppercase",padding:"6px 0",letterSpacing:"0.04em"}}>{d}</span>)}</div>
-    <div style={{display:"grid",gridTemplateColumns:"repeat(7,1fr)",gap:2}}>{cells.map((day,i)=>{var aps=day?(dm[day]||[]):[],iT=isT(day),iS=day===sd;return(<button key={i} onClick={()=>{if(day)sSd(day===sd?null:day);}} style={{display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"flex-start",minHeight:52,padding:"6px 2px 4px",border:"none",borderRadius:10,cursor:day?"pointer":"default",visibility:day?"visible":"hidden",transition:"background 0.15s",background:iT?(iS?"#2563eb":"#3b82f6"):(iS?t.cardAlt:"transparent")}}><span style={{fontSize:13,fontWeight:600,lineHeight:1,color:iT?"#fff":t.calCellDay}}>{day}</span>{aps.length>0&&<div style={{display:"flex",gap:2,marginTop:4,alignItems:"center",justifyContent:"center",flexWrap:"wrap"}}>{aps.slice(0,3).map((a,j)=><span key={j} style={{width:5,height:5,borderRadius:"50%",background:iT?"#fff":getCatColor(a.category)}}/>)}{aps.length>3&&<span style={{fontSize:8,color:iT?"#bfdbfe":t.textFaint,fontWeight:700}}>+</span>}</div>}</button>);})}</div>
+    <div style={{display:"grid",gridTemplateColumns:"repeat(7,1fr)",gap:2}}>{cells.map((day,i)=>{var aps=day?(dm[day]||[]):[],rms=day?(rd[day]||[]):[],iT=isT(day),iS=day===sd;return(<button key={i} onClick={()=>{if(day)sSd(day===sd?null:day);}} style={{display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"flex-start",minHeight:52,padding:"6px 2px 4px",border:"none",borderRadius:10,cursor:day?"pointer":"default",visibility:day?"visible":"hidden",transition:"background 0.15s",background:iT?(iS?"#2563eb":"#3b82f6"):(iS?t.cardAlt:"transparent")}}><span style={{fontSize:13,fontWeight:600,lineHeight:1,color:iT?"#fff":t.calCellDay}}>{day}</span>{(aps.length>0||rms.length>0)&&<div style={{display:"flex",gap:2,marginTop:4,alignItems:"center",justifyContent:"center",flexWrap:"wrap"}}>{aps.slice(0,3).map((a,j)=><span key={j} style={{width:5,height:5,borderRadius:"50%",background:iT?"#fff":getCatColor(a.category)}}/>)}{aps.length>3&&<span style={{fontSize:8,color:iT?"#bfdbfe":t.textFaint,fontWeight:700}}>+</span>}{rms.length>0&&<span data-cls="marker" title="Exilir Classify reminder"><BellIcon size={9} color={iT?"#fff":clsColor(t)}/></span>}</div>}</button>);})}</div>
+    {rm&&<div data-cls="legend" style={{display:"flex",gap:14,justifyContent:"center",flexWrap:"wrap",marginTop:10,fontSize:11,color:t.textFaint}}><span style={{display:"inline-flex",alignItems:"center",gap:5}}><span style={{width:6,height:6,borderRadius:"50%",background:t.textFaint}}/>Appointment</span><span style={{display:"inline-flex",alignItems:"center",gap:5}}><BellIcon size={10} color={clsColor(t)}/>Exilir Classify reminder (read only)</span></div>}
     {sd&&<div style={{marginTop:16,borderTop:"1px solid "+t.borderLight,paddingTop:14}}>
       <div style={{fontSize:14,fontWeight:700,color:t.text,marginBottom:10}}>{new Date(vy,vm,sd).toLocaleDateString("en-US",{weekday:"long",month:"long",day:"numeric"})}</div>
-      {da.length>0?da.map(a=><div key={a.id} style={{display:"flex",alignItems:"flex-start",gap:10,padding:"8px 0",borderBottom:"1px solid "+t.borderLight}}>
+      {da.map(a=><div key={a.id} style={{display:"flex",alignItems:"flex-start",gap:10,padding:"8px 0",borderBottom:"1px solid "+t.borderLight}}>
         <span style={{width:8,height:8,borderRadius:"50%",background:getCatColor(a.category),marginTop:5,flexShrink:0}}/>
         <div style={{display:"flex",flexDirection:"column",flex:1,minWidth:0}}><span style={{fontSize:13,fontWeight:600,color:t.textSec}}>{a.title}</span><span style={{fontSize:12,color:t.textFaint,marginTop:1}}>{a.time!=="No time"?a.time:"All day"}</span>{a.notes&&<span style={{fontSize:11,color:t.textFaint,fontStyle:"italic",marginTop:2}}>{a.notes}</span>}</div>
         <div style={{display:"flex",gap:4,flexShrink:0,marginTop:2}}>
           <button onClick={()=>onEdit(a)} style={{background:t.cardAlt,border:"none",cursor:"pointer",color:t.textMuted,padding:6,borderRadius:6,display:"inline-flex",alignItems:"center",justifyContent:"center"}} title="Edit"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg></button>
           <button onClick={()=>onDelete(a.id)} style={{background:t.cardAlt,border:"none",cursor:"pointer",color:t.textMuted,padding:6,borderRadius:6,display:"inline-flex",alignItems:"center",justifyContent:"center"}} title="Delete"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
-        </div></div>):<div style={{fontSize:13,color:t.textGhost,fontStyle:"italic"}}>No appointments this day</div>}
+        </div></div>)}
+      {dr.map(r=><ReminderRow key={r.id} r={r} t={t} today={tds}/>)}
+      {da.length===0&&dr.length===0&&<div style={{fontSize:13,color:t.textGhost,fontStyle:"italic"}}>No appointments this day</div>}
     </div>}
   </div>);
 }
@@ -259,6 +341,11 @@ function CalendarApp(){
   var[search,setSearch]=useState(""),[filterCat,setFC]=useState("all"),[conflict,setCf]=useState(null),[showMore,sSM]=useState(false);
   var saveTimer=useRef(null);
   var[feedToken,setFeedToken]=useState(null),[feedCopied,setFeedCopied]=useState(false);var feedTokenRef=useRef(null);
+  // Exilir Classify reminders: the link and the items live in memory only (no localStorage, never in appointments)
+  var[clsHandoff,setClsHandoff]=useState(()=>window.takeClassifyHandoff?window.takeClassifyHandoff():null);
+  var[clsTk,setClsTk]=useState(null),[clsReady,setClsReady]=useState(false),[clsBusy,setClsBusy]=useState(false),[clsSaveErr,setClsSaveErr]=useState(false);
+  var[clsData,setClsData]=useState(null),[clsState,setClsState]=useState(""),[clsLoading,setClsLoading]=useState(false),[clsNote,setClsNote]=useState("");
+  var clsTkRef=useRef(null),clsLastRef=useRef(0),clsInflight=useRef(null);
 
   var saveToFS=useCallback(async(uid,data)=>{if(!window.firebaseReady||!uid)return;setSyncing(true);try{await window.fbDb.collection("calendars").doc(uid).set({appointments:JSON.stringify(data),updatedAt:firebase.firestore.FieldValue.serverTimestamp()},{merge:true});var tk=feedTokenRef.current;if(tk)await window.fbDb.collection("feeds").doc(tk).set({uid:uid,appointments:JSON.stringify(data),updatedAt:firebase.firestore.FieldValue.serverTimestamp()});}catch(e){console.error("Save error:",e);}setSyncing(false);},[]);
   var loadFromFS=useCallback(async uid=>{if(!window.firebaseReady||!uid)return null;try{var doc=await window.fbDb.collection("calendars").doc(uid).get();if(doc.exists&&doc.data().appointments)return JSON.parse(doc.data().appointments);}catch(e){console.error("Load error:",e);}return null;},[]);
@@ -271,6 +358,17 @@ function CalendarApp(){
 
   // Save on change
   useEffect(()=>{if(!loaded)return;if(appointments.length>0)try{localStorage.setItem("exilirCalendarAppts",JSON.stringify(appointments));}catch(e){}if(user&&window.firebaseReady){if(saveTimer.current)clearTimeout(saveTimer.current);saveTimer.current=setTimeout(()=>saveToFS(user.uid,appointments),1000);}},[appointments,loaded,user,saveToFS]);
+
+  // Exilir Classify reminders: read the saved link for the signed-in user
+  var uidKey=user?user.uid:null;
+  useEffect(()=>{clsTkRef.current=null;clsLastRef.current=0;setClsTk(null);setClsData(null);setClsState("");setClsNote("");setClsReady(false);if(!uidKey||!window.firebaseReady)return;var live=true;window.fbDb.collection("calendars").doc(uidKey).get().then(d=>{if(!live)return;var v=d.exists?d.data().classifyFeed:null,tk=typeof v==="string"&&CLS_TOKEN_RE.test(v)?v:null;clsTkRef.current=tk;setClsTk(tk);setClsReady(true);}).catch(()=>{if(live)setClsReady(true);console.error("Exilir Classify: could not read the saved connection");});return()=>{live=false;};},[uidKey]);
+  var loadCls=useCallback(async()=>{var tk=clsTkRef.current;if(!tk||clsInflight.current===tk)return;clsInflight.current=tk;clsLastRef.current=Date.now();setClsLoading(true);try{var r=await fetch(CLS_FEED+tk+"?today="+localDayStr(new Date()),{credentials:"omit",cache:"no-store",referrerPolicy:"no-referrer"});if(clsTkRef.current!==tk)return;if(r.status===404){setClsData(null);setClsState("gone");return;}if(!r.ok)throw new Error("status");var j=await r.json();if(clsTkRef.current!==tk)return;if(!j||j.v!==1||!Array.isArray(j.items))throw new Error("shape");setClsData({items:cleanReminders(j.items),overdue:typeof j.overdue==="number"&&isFinite(j.overdue)&&j.overdue>0?Math.floor(j.overdue):0,truncated:j.truncated===true});setClsState("");}catch(e){if(clsTkRef.current===tk)setClsState("error");}finally{if(clsInflight.current===tk){clsInflight.current=null;setClsLoading(false);}}},[]);
+  useEffect(()=>{if(clsTk)loadCls();},[clsTk,loadCls]);
+  useEffect(()=>{var h=()=>{if(document.visibilityState==="visible"&&clsTkRef.current&&Date.now()-clsLastRef.current>=300000)loadCls();};document.addEventListener("visibilitychange",h);return()=>document.removeEventListener("visibilitychange",h);},[loadCls]);
+  useEffect(()=>{if(clsReady&&clsHandoff&&clsHandoff===clsTk)setClsHandoff(null);},[clsReady,clsHandoff,clsTk]);
+  var refreshCls=()=>{if(Date.now()-clsLastRef.current<60000){setClsNote("Already up to date. You can refresh again in a minute.");return;}setClsNote("");loadCls();};
+  var connectCls=async()=>{var tk=clsHandoff;if(!tk||!user||!window.firebaseReady)return;setClsBusy(true);setClsSaveErr(false);try{await window.fbDb.collection("calendars").doc(user.uid).set({classifyFeed:tk},{merge:true});clsTkRef.current=tk;clsLastRef.current=0;setClsData(null);setClsState("");setClsNote("");setClsTk(tk);setClsHandoff(null);}catch(e){setClsSaveErr(true);console.error("Exilir Classify: could not save the connection");}setClsBusy(false);};
+  var disconnectCls=async()=>{if(!user||!window.firebaseReady)return;setClsBusy(true);try{await window.fbDb.collection("calendars").doc(user.uid).set({classifyFeed:firebase.firestore.FieldValue.delete()},{merge:true});clsTkRef.current=null;setClsTk(null);setClsData(null);setClsState("");setClsNote("");}catch(e){setClsNote("Couldn't remove the connection. Please try again.");console.error("Exilir Classify: could not remove the connection");}setClsBusy(false);};
 
   var handleSignIn=async()=>{if(!window.firebaseReady)return;try{await window.fbAuth.signInWithPopup(window.fbGoogleProvider);}catch(e){console.error("Sign-in error:",e);}};
   var handleSignOut=async()=>{if(!window.firebaseReady)return;try{await window.fbAuth.signOut();}catch(e){}};
@@ -297,6 +395,7 @@ function CalendarApp(){
 
   return(<div style={{minHeight:"100vh",background:t.bg,fontFamily:"'DM Sans',sans-serif",display:"flex",justifyContent:"center",padding:"32px 16px",transition:"background 0.3s"}}>
     <div style={{width:"100%",maxWidth:720}}>
+      {clsHandoff&&<ClassifyConnectCard t={t} user={user} ready={clsReady} replacing={!!clsTk&&clsTk!==clsHandoff} busy={clsBusy} err={clsSaveErr} onConnect={connectCls} onLater={()=>{setClsHandoff(null);setClsSaveErr(false);}} onSignIn={handleSignIn}/>}
       {/* Header */}
       <div style={{display:"flex",alignItems:"center",gap:14,marginBottom:20}}>
         <div style={{width:48,height:48,borderRadius:14,background:t.iconBg,display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#3b82f6" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg></div>
@@ -315,7 +414,8 @@ function CalendarApp(){
         {conflict&&<div style={{background:t.conflictBg,border:"1px solid "+t.conflictBorder,borderRadius:10,padding:"10px 14px",fontSize:13,color:t.conflictText,fontWeight:500}}>{"\u26A0\uFE0F Possible conflict with \""+conflict.title+"\" at "+conflict.time}</div>}
       </div>
       <TimelineGraph appointments={appointments} t={t}/>
-      <MonthCalendar appointments={appointments} t={t} onEdit={startEdit} onDelete={removeAppointment}/>
+      <MonthCalendar appointments={appointments} reminders={user&&clsTk?(clsData?clsData.items:[]):null} t={t} onEdit={startEdit} onDelete={removeAppointment}/>
+      {user&&clsTk&&<ClassifyRemindersCard t={t} data={clsData} state={clsState} loading={clsLoading} note={clsNote} today={localDayStr(new Date())} busy={clsBusy} onRefresh={refreshCls} onDisconnect={disconnectCls}/>}
       {/* Search */}
       {appointments.length>0&&<div style={{display:"flex",gap:8,marginBottom:16}}><input type="text" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search appointments..." style={{...inp,flex:1,background:t.searchBg}}/><select value={filterCat} onChange={e=>setFC(e.target.value)} style={{...sel,flex:"none",width:"auto"}}><option value="all">All categories</option>{CATEGORIES.map(c=><option key={c.key} value={c.key}>{c.label}</option>)}</select></div>}
       {/* Table */}
