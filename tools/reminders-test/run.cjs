@@ -360,6 +360,56 @@ async function run(browser, base) {
         await st.context.close();
     }
 
+    // T179: Classify's Every 3 months repeat ("quarterly"), next to the other repeat values
+    group = 'repeats';
+    {
+        const Q = (id, date, projected) => it({ id, contactId: 'c_hoa', contact: 'Deer Trail HOA', date, note: 'HOA dues', repeat: 'quarterly', projected });
+        const items = [Q('q', '2027-01-01', false), Q('q-p1', '2027-04-01', true), Q('q-p2', '2027-07-01', true), Q('q-p3', '2027-10-01', true),
+            it({ id: 'd', contactId: 'c_d', contact: 'Daily Co', date: '2026-12-18', note: 'Daily one', repeat: 'daily' }),
+            it({ id: 'w', contactId: 'c_w', contact: 'Weekly Co', date: '2026-12-18', note: 'Weekly one', repeat: 'weekly' }),
+            it({ id: 'm', contactId: 'c_m', contact: 'Monthly Co', date: '2026-12-18', note: 'Monthly one', repeat: 'monthly' }),
+            it({ id: 'y', contactId: 'c_y', contact: 'Yearly Co', date: '2026-12-18', note: 'Yearly one', repeat: 'yearly' }),
+            it({ id: 'n', contactId: 'c_n', contact: 'Plain Co', date: '2026-12-18', note: 'No repeat' }),
+            it({ id: 'u', contactId: 'c_u', contact: 'Odd Co', date: '2026-12-18', note: 'Unknown repeat', repeat: 'fortnightly' })];
+        const st = await open(browser, base, { docs: { ['calendars/' + UID]: { classifyFeed: TK } }, feed: () => ({ status: 200, body: Object.assign({}, FEED, { items, overdue: 0, truncated: false }) }) });
+        const p = st.page;
+        const markerDays = () => p.evaluate(() => [...document.querySelectorAll('[data-cls="marker"]')].map((m) => m.closest('button').innerText.trim().split('\n')[0]));
+        // the month calendar's own › (the date picker of the form has one too)
+        const next = async () => { await p.evaluate(() => { const box = document.querySelector('[data-cls="legend"]').closest('div[style*="border-radius: 16px"]'); [...box.querySelectorAll('button')].find((x) => x.textContent.trim() === '\u203A').click(); }); await sleep(250); };
+        const title = () => p.evaluate(() => { const h = [...document.querySelector('[data-cls="legend"]').closest('div[style*="border-radius: 16px"]').querySelectorAll('span,div')].find((e) => /^(January|February|March|April|May|June|July|August|September|October|November|December) \d{4}$/.test(e.textContent.trim())); return h ? h.textContent.trim() : null; });
+        // December 2026: the other repeat values keep their words
+        await clickDay(p, 18);
+        let rows = await dayRows(p);
+        const tagOf = (who) => { const r = rows.find((x) => norm(x.text).startsWith(who)); return r ? (r.text.match(/repeats [a-z0-9 ]+/) || [null])[0] : 'missing'; };
+        check(rows.length === 6, 'Dec 18: six rows (' + rows.length + ')');
+        check(tagOf('Daily Co') === 'repeats daily' && tagOf('Weekly Co') === 'repeats weekly' && tagOf('Monthly Co') === 'repeats monthly' && tagOf('Yearly Co') === 'repeats yearly',
+            'daily / weekly / monthly / yearly tags unchanged: ' + ['Daily Co', 'Weekly Co', 'Monthly Co', 'Yearly Co'].map(tagOf).join(', '));
+        check(tagOf('Plain Co') === null && tagOf('Odd Co') === null, 'no repeat and an unknown repeat: no tag');
+        // January to October 2027: Deer Trail HOA on the 1st of Jan, Apr, Jul and Oct, tagged "repeats every 3 months"
+        const seen = {};
+        for (let i = 0; i < 10; i++) {
+            await next();
+            const t = await title();
+            const days = await markerDays();
+            seen[t] = days;
+            if (days.includes('1')) {
+                await clickDay(p, 1);
+                rows = await dayRows(p);
+                const r = rows.find((x) => norm(x.text).startsWith('Deer Trail HOA: HOA dues'));
+                check(!!r && r.text.includes('repeats every 3 months') && !r.text.includes('repeats quarterly') && !r.text.includes('overdue'), t + ' 1st: HOA row tagged "repeats every 3 months": ' + (r && norm(r.text)));
+                if (process.env.T179_SHOTS) {
+                    const box = await p.evaluate(() => { const m = document.querySelector('[data-cls="legend"]').closest('div[style*="border-radius: 16px"]'); const a = m.getBoundingClientRect(); return { x: a.x - 8, y: a.y + scrollY - 8, w: a.width + 16, h: a.height + 16 }; });
+                    fs.mkdirSync(process.env.T179_SHOTS, { recursive: true });
+                    await p.screenshot({ path: path.join(process.env.T179_SHOTS, 'hoa-' + t.toLowerCase().replace(' ', '-') + '.png'), fullPage: true, clip: { x: Math.max(0, box.x), y: box.y, width: box.w, height: box.h } });
+                }
+            }
+        }
+        const hoaMonths = Object.keys(seen).filter((k) => seen[k].includes('1'));
+        check(JSON.stringify(hoaMonths) === JSON.stringify(['January 2027', 'April 2027', 'July 2027', 'October 2027']), 'HOA marker on the 1st of Jan, Apr, Jul, Oct 2027 only: ' + JSON.stringify(seen));
+        check(st.consoleLines.filter((l) => /^pageerror/.test(l)).length === 0, 'no page errors: ' + st.consoleLines.filter((l) => /^pageerror/.test(l)).join(' | '));
+        await st.context.close();
+    }
+
     // 2000 items at most
     group = 'limits';
     {
