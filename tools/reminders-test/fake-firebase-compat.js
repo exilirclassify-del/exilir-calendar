@@ -2,12 +2,16 @@
  * Served in place of https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js; the auth and
  * firestore scripts get an empty body. Everything is made up and kept in this page's memory.
  * Set before the page loads (addInitScript): window.__FAKE = { user: {uid} | null, signInAs: {uid}, docs: { "calendars/<uid>": {...} } }
+ * Optional: authDelay (ms before the first sign-in state arrives, like the real SDK); persist (the documents are kept in
+ * localStorage key __fakeDocs, so they survive a reload in the same browser context).
  * Every write is recorded in window.__writes as { op, path, data, merge } (FieldValue sentinels as "<delete>" / "<serverTimestamp>"). */
 (function () {
     var cfg = window.__FAKE || {};
     var writes = (window.__writes = []);
     var docs = (window.__docs = {});
     Object.keys(cfg.docs || {}).forEach(function (k) { docs[k] = JSON.parse(JSON.stringify(cfg.docs[k])); });
+    if (cfg.persist) try { var kept = JSON.parse(localStorage.getItem('__fakeDocs') || 'null'); if (kept) Object.keys(kept).forEach(function (k) { docs[k] = kept[k]; }); } catch (e) {}
+    function keep() { if (cfg.persist) try { localStorage.setItem('__fakeDocs', JSON.stringify(docs)); } catch (e) {} }
     var DEL = { sentinel: 'delete' }, TS = { sentinel: 'serverTimestamp' };
     function ser(v) {
         return JSON.parse(JSON.stringify(v, function (k, x) { if (x === DEL) return '<delete>'; if (x === TS) return '<serverTimestamp>'; return x; }));
@@ -29,10 +33,11 @@
                 var plain = ser(data);
                 Object.keys(data).forEach(function (k) { if (data[k] === DEL) delete cur[k]; else cur[k] = plain[k]; });
                 docs[path] = cur;
+                keep();
                 return Promise.resolve();
             },
             update: function (data) { return this.set(data, { merge: true }); },
-            delete: function () { writes.push({ op: 'delete', path: path }); delete docs[path]; return Promise.resolve(); },
+            delete: function () { writes.push({ op: 'delete', path: path }); delete docs[path]; keep(); return Promise.resolve(); },
         };
     }
     var emptySnap = { forEach: function () {}, docs: [], size: 0, empty: true };
@@ -51,7 +56,7 @@
     var user = mkUser(cfg.user), listeners = [];
     var auth = {
         get currentUser() { return user; },
-        onAuthStateChanged: function (cb) { listeners.push(cb); setTimeout(function () { cb(user); }, 0); return function () {}; },
+        onAuthStateChanged: function (cb) { listeners.push(cb); setTimeout(function () { cb(user); }, cfg.authDelay || 0); return function () {}; },
         signInWithPopup: function () { user = mkUser(cfg.signInAs || { uid: 'test-uid-1' }); listeners.forEach(function (cb) { cb(user); }); return Promise.resolve({ user: user }); },
         signOut: function () { user = null; listeners.forEach(function (cb) { cb(null); }); return Promise.resolve(); },
     };

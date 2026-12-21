@@ -279,7 +279,9 @@ async function run(browser, base) {
     // 6. Month view, day rows, the card; 7. isolation; 8. hostile content
     group = 'display';
     {
-        const docs = { ['calendars/' + UID]: { classifyFeed: TK } };
+        // one appointment of the account's own on Dec 15 (a signed-in user sees no samples since T183)
+        const OWN_APPT = { id: 1765800000000.5, title: 'Gym session', date: 'Tue, Dec 15, 2026', time: '7:00 AM', dateObj: '2026-12-15T00:00:00.000Z', timeHour: 7, sortKey: Date.parse('2026-12-15T00:00:00Z') + 420, raw: 'Gym session', category: 'personal', notes: '', reminder: 'none' };
+        const docs = { ['calendars/' + UID]: { classifyFeed: TK, appointments: JSON.stringify([OWN_APPT]) } };
         const st = await open(browser, base, { docs });
         const p = st.page;
         const markers = await p.evaluate(() => [...document.querySelectorAll('[data-cls="marker"]')].map((m) => ({ day: m.closest('button').innerText.trim().split('\n')[0], svg: !!m.querySelector('svg path'), round: getComputedStyle(m).borderRadius })));
@@ -311,7 +313,7 @@ async function run(browser, base) {
         check(rows.length === 1 && rows[0].text.split('\n')[0] === 'Jo Demo: Reminder', 'empty note: "Jo Demo: Reminder"');
         await clickDay(p, 3);
         check(((await text(p, 'body'))[0] || '').includes('No appointments this day') && (await dayRows(p)).length === 0, 'a day with neither: "No appointments this day"');
-        await clickDay(p, 15); // has a sample appointment and two hostile reminders
+        await clickDay(p, 15); // has the account's own appointment and two hostile reminders
         const order = await p.evaluate(() => { const first = document.querySelector('[data-cls="day-reminder"]'); if (!first) return ''; const list = first.parentElement; const kids = [...list.children]; return kids.map((k) => (k.matches('[data-cls="day-reminder"]') ? 'R' : k.querySelector('button[title="Edit"]') ? 'A' : '-')).join(''); });
         check(/A+R+/.test(order) && order.indexOf('R') > order.lastIndexOf('A'), 'reminders come after the appointments: ' + order);
         rows = await dayRows(p);
