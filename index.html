@@ -100,7 +100,10 @@ function genFeedToken(){var a=new Uint8Array(20);crypto.getRandomValues(a);retur
 const CLS_FEED="https://exilir.net/api/reminder-feed/";
 const CLS_DIR="https://exilir.net/classify/app/contact-directory.html";
 const CLS_TOKEN_RE=/^[0-9a-f]{40}$/;
-const CLS_REPEATS=["daily","weekly","monthly","yearly"];
+const CLS_REPEATS=["daily","weekly","monthly","quarterly","yearly"];
+/* T179: the words after "repeats" (Classify's "quarterly" is its Every 3 months choice) */
+const CLS_REPEAT_WORDS={quarterly:"every 3 months"};
+function clsRepeatText(rep){return "repeats "+(CLS_REPEAT_WORDS[rep]||rep);}
 const CLS_MAX=2000;
 function localDayStr(d){var p=n=>String(n).padStart(2,"0");return d.getFullYear()+"-"+p(d.getMonth()+1)+"-"+p(d.getDate());}
 function clsRealDate(s){if(typeof s!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(s))return null;var y=+s.slice(0,4),m=+s.slice(5,7),d=+s.slice(8,10),x=new Date(y,m-1,d);return x.getFullYear()===y&&x.getMonth()===m-1&&x.getDate()===d?s:null;}
@@ -121,7 +124,7 @@ function ReminderRow({r,t,today}){
     <span style={{marginTop:2}}><BellIcon size={12} color={c}/></span>
     <div style={{display:"flex",flexDirection:"column",flex:1,minWidth:0}}>
       <span style={{fontSize:13,fontWeight:600,color:t.textSec,overflowWrap:"anywhere",whiteSpace:"pre-line"}}>{clsLabel(r)}</span>
-      <span style={{fontSize:12,color:t.textFaint,marginTop:2,display:"flex",flexWrap:"wrap",alignItems:"center",gap:6}}><span>{clsTime(r)}</span>{r.repeat!=="none"&&<span style={clsTag(t,false)}>{"repeats "+r.repeat}</span>}{od&&<span style={clsTag(t,true)}>overdue</span>}</span>
+      <span style={{fontSize:12,color:t.textFaint,marginTop:2,display:"flex",flexWrap:"wrap",alignItems:"center",gap:6}}><span>{clsTime(r)}</span>{r.repeat!=="none"&&<span style={clsTag(t,false)}>{clsRepeatText(r.repeat)}</span>}{od&&<span style={clsTag(t,true)}>overdue</span>}</span>
       {lk&&<a href={lk} target="_blank" rel="noopener noreferrer" style={{fontSize:12,fontWeight:600,color:c,textDecoration:"none",marginTop:3,alignSelf:"flex-start"}}>Open in Exilir Classify</a>}
     </div>
   </div>);
