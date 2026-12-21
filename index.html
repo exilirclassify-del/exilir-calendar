@@ -219,33 +219,53 @@ function TimelineGraph({appointments:ap,t}){
 }
 
 /* ─── Chart ─── */
-function AppointmentChart({appointments:ap,t}){
-  var[ai,setAi]=useState(null);var wd=ap.filter(a=>a.dateObj).map(a=>({...a,timeHour:a.timeHour!=null?a.timeHour:12}));if(wd.length===0)return null;
-  var as=wd.slice().sort((a,b)=>new Date(a.dateObj)-new Date(b.dateObj)),tc=as.length,s=as.slice(0,8),hm=tc>8;
+/* T188: the Chart card plots own appointments (yellow dots, joined by the line and the filled area) and, read only,
+   the Exilir Classify reminders already loaded for the reminders box (green dots, not joined): the next 8 of both
+   kinds from today, in date order. All-day reminders sit on an "All day" row above the hours. */
+function AppointmentChart({appointments:ap,reminders:rm,t}){
+  var[ai,setAi]=useState(null);var td=new Date();td.setHours(0,0,0,0);var tMs=td.getTime(),tds=localDayStr(td),gc="#2dd4bf"; // the chart is dark in both themes, so reminders use the bright green there (the bell green stays elsewhere)
+  var dayMs=v=>{var d=new Date(v);d.setHours(0,0,0,0);return d.getTime();};
+  var its=ap.filter(a=>a.dateObj&&dayMs(a.dateObj)>=tMs).map(a=>{var h=a.timeHour!=null?a.timeHour:12;return{k:"a",ms:dayMs(a.dateObj),h:h,sk:h,appt:a};});
+  (rm||[]).forEach(r=>{if(r.date<tds)return;var h=r.time?+r.time.slice(0,2)+(+r.time.slice(3,5))/60:null;its.push({k:"r",ms:new Date(+r.date.slice(0,4),+r.date.slice(5,7)-1,+r.date.slice(8,10)).getTime(),h:h,sk:h==null?-1:h,rem:r});});
+  if(its.length===0)return null;
+  its.sort((a,b)=>a.ms-b.ms||a.sk-b.sk);var tc=its.length,s=its.slice(0,8),hm=tc>8;
   var W=600,H=280,p={top:30,right:30,bottom:55,left:55},pW=W-p.left-p.right,pH=H-p.top-p.bottom;
-  var hrs=s.map(a=>a.timeHour),mn=Math.floor(Math.min(...hrs))-1,mx=Math.ceil(Math.max(...hrs))+1,yr=mx-mn||1;
-  var yS=h=>p.top+pH-((h-mn)/yr)*pH;
-  var ds=s.map(a=>new Date(a.dateObj).getTime()),td=new Date();td.setHours(0,0,0,0);var tMs=td.getTime();
-  var ad=ds.concat([tMs]),mnd=Math.min(...ad),mxd=Math.max(...ad),dr=mxd-mnd||86400000,dm=dr*0.08;
+  var hasAll=s.some(i=>i.h==null),aY=p.top+9,hTop=p.top+(hasAll?26:0),hH=p.top+pH-hTop;
+  var hrs=s.filter(i=>i.h!=null).map(i=>i.h);if(!hrs.length)hrs=[12];
+  var mn=Math.floor(Math.min(...hrs))-1,mx=Math.ceil(Math.max(...hrs))+1,yr=mx-mn||1;
+  var yS=h=>h==null?aY:hTop+hH-((h-mn)/yr)*hH;
+  var ad=s.map(i=>i.ms).concat([tMs]),mnd=Math.min(...ad),mxd=Math.max(...ad),dr=mxd-mnd||86400000,dm=dr*0.08;
   var xS=ms=>p.left+((ms-(mnd-dm))/(dr+dm*2))*pW;
-  var pts=s.map(a=>({x:xS(new Date(a.dateObj).getTime()),y:yS(a.timeHour),appt:a})),tX=xS(tMs);
-  var pD="";if(pts.length>1)pD=pts.map((pt,i)=>{if(i===0)return"M "+pt.x+" "+pt.y;var pv=pts[i-1],cx=(pv.x+pt.x)/2;return"C "+cx+" "+pv.y+","+cx+" "+pt.y+","+pt.x+" "+pt.y;}).join(" ");
-  var aD=pts.length>1?pD+" L "+pts[pts.length-1].x+" "+(p.top+pH)+" L "+pts[0].x+" "+(p.top+pH)+" Z":"";
+  var pts=s.map(i=>({x:xS(i.ms),y:yS(i.h),it:i})),tX=xS(tMs),aps=pts.filter(pt=>pt.it.k==="a");
+  var pD="";if(aps.length>1)pD=aps.map((pt,i)=>{if(i===0)return"M "+pt.x+" "+pt.y;var pv=aps[i-1],cx=(pv.x+pt.x)/2;return"C "+cx+" "+pv.y+","+cx+" "+pt.y+","+pt.x+" "+pt.y;}).join(" ");
+  var aD=aps.length>1?pD+" L "+aps[aps.length-1].x+" "+(p.top+pH)+" L "+aps[0].x+" "+(p.top+pH)+" Z":"";
   var yT=[];for(var h=Math.ceil(mn);h<=Math.floor(mx);h++)yT.push(h);
   var fH=h=>{var hr=h%24;if(hr===0)return"12am";if(hr===12)return"12pm";return hr<12?hr+"am":(hr-12)+"pm";};
+  var lbOf=ms=>new Date(ms).toLocaleDateString("en-US",{month:"short",day:"numeric"});
+  var lr={},lx=[-1e9,-1e9];pts.forEach((pt,i)=>{if(pts.findIndex(q=>q.it.ms===pt.it.ms)!==i)return;var row=pt.x-lx[0]>=38?0:pt.x-lx[1]>=38?1:0;lx[row]=pt.x;lr[i]=row;}); // one date per day; a label too close to the one before drops to a second row
+  var cut=(v,n)=>{v=String(v||"").replace(/\s+/g," ").trim();return v.length>n?v.slice(0,n-1)+"\u2026":v;};
+  var sp=ai!=null&&ai<pts.length?pts[ai]:null,tip=null;
+  if(sp){var it=sp.it,lines,w,bh,lk=null;
+    if(it.k==="a"){w=140;bh=44;lines=[{v:cut(it.appt.title,20),c:"#f5c542",b:1,f:"'DM Sans',sans-serif",z:10},{v:lbOf(it.ms)+" \u00B7 "+it.appt.time,c:"#94a3b8",f:"'JetBrains Mono',monospace",z:9}];}
+    else{var r=it.rem;lk=clsLink(r);w=190;lines=[{v:cut(r.contact||r.note||"Reminder",30),c:"#e2e8f0",b:1,f:"'DM Sans',sans-serif",z:10}];if(r.contact&&r.note.trim())lines.push({v:cut(r.note,34),c:"#cbd5e1",f:"'DM Sans',sans-serif",z:9});lines.push({v:clsDate(r.date)+(r.time?" \u00B7 "+clsTime(r):""),c:"#94a3b8",f:"'JetBrains Mono',monospace",z:9});bh=12+(lines.length+(lk?1:0))*15;}
+    var bx=Math.min(Math.max(sp.x-w/2,4),W-4-w),by=sp.y-bh-14;if(by<2)by=sp.y+14;if(by+bh>H-2)by=H-2-bh;
+    tip={x:bx,y:by,w:w,h:bh,cx:bx+w/2,lines:lines,lk:lk,stroke:it.k==="a"?"#f5c542":gc,k:it.k};}
   return(<div style={{background:t.chartBg,borderRadius:16,boxShadow:"0 2px 8px rgba(0,0,0,0.3)",padding:20,marginTop:24}}>
     <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:16}}><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#f5c542" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg><span style={{fontSize:14,fontWeight:700,color:t.chartText}}>Chart</span><span style={{fontSize:12,color:t.chartDim}}>{"\u2014"} tap a dot for details</span></div>
     <div style={{width:"100%",overflow:"hidden"}}><svg viewBox={"0 0 "+W+" "+H} style={{width:"100%",height:"auto"}} onClick={()=>setAi(null)}>
       <rect x={p.left} y={p.top} width={pW} height={pH} fill="rgba(255,255,255,0.03)" rx="4"/>
       {yT.map(h=><g key={h}><line x1={p.left} y1={yS(h)} x2={p.left+pW} y2={yS(h)} stroke={t.chartGrid} strokeWidth="0.7" strokeDasharray="6,4"/><text x={p.left-10} y={yS(h)+4} textAnchor="end" fill={t.chartMuted} fontSize="11" fontFamily="'JetBrains Mono',monospace">{fH(h)}</text></g>)}
+      {hasAll&&<g data-chart="all-day"><line x1={p.left} y1={aY} x2={p.left+pW} y2={aY} stroke={t.chartGrid} strokeWidth="0.7" strokeDasharray="2,4"/><text x={p.left-10} y={aY+4} textAnchor="end" fill={t.chartMuted} fontSize="10" fontFamily="'JetBrains Mono',monospace">All day</text></g>}
       {pts.map((pt,i)=><line key={i} x1={pt.x} y1={p.top} x2={pt.x} y2={p.top+pH} stroke={t.chartGrid} strokeWidth="0.7" strokeDasharray="6,4"/>)}
       <line x1={tX} y1={p.top-4} x2={tX} y2={p.top+pH+4} stroke="#ef4444" strokeWidth="1.5" strokeDasharray="4,3"/>
       <rect x={tX-22} y={p.top-18} width="44" height="16" rx="4" fill="#ef4444"/><text x={tX} y={p.top-6} textAnchor="middle" fill="#fff" fontSize="9" fontWeight="700" fontFamily="'DM Sans',sans-serif">TODAY</text>
       {aD&&<path d={aD} fill="url(#areaGrad)" opacity="0.4"/>}
       <defs><linearGradient id="areaGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#f5c542" stopOpacity="0.5"/><stop offset="100%" stopColor="#f5c542" stopOpacity="0.02"/></linearGradient></defs>
       {pD&&<path d={pD} fill="none" stroke="#f5c542" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"/>}
-      {pts.map((pt,i)=>{var ia=ai===i,d=new Date(pt.appt.dateObj),lb=d.toLocaleDateString("en-US",{month:"short",day:"numeric"});return(<g key={i} onClick={e=>{e.stopPropagation();setAi(ai===i?null:i);}} style={{cursor:"pointer"}}><text x={pt.x} y={p.top+pH+16} textAnchor="middle" fill={t.chartMuted} fontSize="9" fontFamily="'JetBrains Mono',monospace">{lb}</text><circle cx={pt.x} cy={pt.y} r="18" fill="transparent"/><circle cx={pt.x} cy={pt.y} r={ia?10:7} fill="#2d3748" stroke="#f5c542" strokeWidth={ia?3:2.5}/><circle cx={pt.x} cy={pt.y} r={ia?5:3.5} fill="#f5c542"/>{ia&&<g><rect x={pt.x-70} y={pt.y-58} width="140" height="44" rx="8" fill="#1e293b" stroke="#f5c542" strokeWidth="1"/><text x={pt.x} y={pt.y-40} textAnchor="middle" fill="#f5c542" fontSize="10" fontWeight="700" fontFamily="'DM Sans',sans-serif">{pt.appt.title.length>20?pt.appt.title.slice(0,19)+"\u2026":pt.appt.title}</text><text x={pt.x} y={pt.y-24} textAnchor="middle" fill="#94a3b8" fontSize="9" fontFamily="'JetBrains Mono',monospace">{lb+" \u00B7 "+pt.appt.time}</text></g>}</g>);})}
+      {pts.map((pt,i)=>{var ia=ai===i,c=pt.it.k==="a"?"#f5c542":gc;return(<g key={i} data-chart={pt.it.k==="a"?"appointment":"reminder"} onClick={e=>{e.stopPropagation();setAi(ai===i?null:i);}} style={{cursor:"pointer"}}>{lr[i]!=null&&<text data-chart="date" x={pt.x} y={p.top+pH+16+lr[i]*12} textAnchor="middle" fill={t.chartMuted} fontSize="9" fontFamily="'JetBrains Mono',monospace">{lbOf(pt.it.ms)}</text>}<circle cx={pt.x} cy={pt.y} r="18" fill="transparent"/><circle cx={pt.x} cy={pt.y} r={ia?10:7} fill="#2d3748" stroke={c} strokeWidth={ia?3:2.5}/><circle cx={pt.x} cy={pt.y} r={ia?5:3.5} fill={c}/></g>);})}
+      {tip&&<g data-chart="details" onClick={e=>e.stopPropagation()}><rect x={tip.x} y={tip.y} width={tip.w} height={tip.h} rx="8" fill="#1e293b" stroke={tip.stroke} strokeWidth="1"/>{tip.lines.map((l,j)=><text key={j} x={tip.cx} y={tip.y+18+j*(tip.k==="a"?16:15)} textAnchor="middle" fill={l.c} fontSize={l.z} fontWeight={l.b?700:400} fontFamily={l.f}>{l.v}</text>)}{tip.lk&&<a href={tip.lk} target="_blank" rel="noopener noreferrer" data-chart="open-classify"><text x={tip.cx} y={tip.y+18+tip.lines.length*15} textAnchor="middle" fill={gc} fontSize="9.5" fontWeight="700" fontFamily="'DM Sans',sans-serif" style={{textDecoration:"underline"}}>Open in Exilir Classify</text></a>}</g>}
     </svg></div>
+    {rm&&<div data-chart="legend" style={{display:"flex",gap:14,justifyContent:"center",flexWrap:"wrap",marginTop:10,fontSize:11,color:t.chartMuted,fontFamily:"'DM Sans',sans-serif"}}><span style={{display:"inline-flex",alignItems:"center",gap:5}}><span style={{width:9,height:9,borderRadius:"50%",background:"#f5c542"}}/>Appointment</span><span style={{display:"inline-flex",alignItems:"center",gap:5}}><span style={{width:9,height:9,borderRadius:"50%",background:gc}}/>Exilir Classify reminder</span></div>}
     {hm&&<div style={{textAlign:"center",marginTop:12,fontSize:12,color:t.chartDim}}>{"Showing 8 of "+tc+" \u2014 "}<span style={{color:"#f5c542",fontWeight:600}}>see calendar for more</span></div>}
   </div>);
 }
@@ -462,7 +482,7 @@ function CalendarApp(){
         </tbody></table></div>
         {filtered.length>3&&<div style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"14px 20px",borderTop:"1px solid "+t.borderLight}}><span style={{fontSize:13,color:t.textFaint,fontWeight:500}}>{(filtered.length-3)+" more appointment"+(filtered.length-3!==1?"s":"")}</span><button onClick={exportCSV} style={{fontSize:13,fontWeight:600,color:"#3b82f6",background:"none",border:"none",cursor:"pointer",fontFamily:"'DM Sans',sans-serif"}}>{"\u2192 Download CSV for full list"}</button></div>}
       </div>):appointments.length>0?(<div style={{background:t.card,borderRadius:16,padding:"48px 20px",textAlign:"center",boxShadow:t.shadow}}><p style={{fontSize:16,fontWeight:600,color:t.textFaint,marginTop:16}}>No matching appointments</p><p style={{fontSize:14,color:t.textGhost,marginTop:6}}>Try a different search or filter</p></div>):(<div style={{background:t.card,borderRadius:16,padding:"48px 20px",textAlign:"center",boxShadow:t.shadow}}><svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke={t.textGhost} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/><line x1="10" y1="14" x2="14" y2="14"/></svg><p style={{fontSize:16,fontWeight:600,color:t.textFaint,marginTop:16}}>No appointments yet</p><p style={{fontSize:14,color:t.textGhost,marginTop:6}}>Add one above to get started</p></div>)}
-      <AppointmentChart key={appointments.map(a=>a.id).join("-")} appointments={appointments} t={t}/>
+      <AppointmentChart key={appointments.map(a=>a.id).join("-")} appointments={appointments} reminders={user&&clsTk?(clsData?clsData.items:[]):null} t={t}/>
       {user&&feedToken&&(()=>{var feedUrl="https://calendar.exilir.net/feed/"+feedToken+".ics",feedShownUrl=feedShown?feedUrl:"https://calendar.exilir.net/feed/\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022.ics";var copyFeed=()=>{try{navigator.clipboard.writeText(feedUrl);}catch(e){var i=document.createElement("input");i.value=feedUrl;document.body.appendChild(i);i.select();document.execCommand("copy");i.remove();}setFeedCopied(true);setTimeout(()=>setFeedCopied(false),2500);};var resetFeed=async()=>{if(!window.confirm("Reset your sync link?\n\nYour current link will stop working immediately, and you'll need to re-subscribe in Google Calendar / Outlook with the new link."))return;setFeedShown(false);var old=feedTokenRef.current,nt=genFeedToken();try{await window.fbDb.collection("calendars").doc(user.uid).set({feedToken:nt},{merge:true});await window.fbDb.collection("feeds").doc(nt).set({uid:user.uid,appointments:JSON.stringify(ownAppts(appointments)),updatedAt:firebase.firestore.FieldValue.serverTimestamp()});if(old)await window.fbDb.collection("feeds").doc(old).delete();feedTokenRef.current=nt;setFeedToken(nt);}catch(e){console.error("Reset feed error:",e);alert("Couldn't reset the link. Please try again.");}};return(
       <div style={{background:t.card,borderRadius:16,padding:"20px",boxShadow:t.shadow,marginTop:24}}>
         <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:6}}><span style={{fontSize:16}}>{"\uD83D\uDD04"}</span><span style={{fontSize:15,fontWeight:700,color:t.textSec,fontFamily:"'DM Sans',sans-serif"}}>Auto-sync to Google Calendar / Outlook</span></div>

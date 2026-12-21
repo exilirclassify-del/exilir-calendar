@@ -112,8 +112,8 @@ async function run(browser, base) {
             await sleep(150);
             const tip = await page.evaluate(() => { const svg = document.querySelector('svg[viewBox="0 0 600 280"]'); const r = [...svg.querySelectorAll('rect')].find((x) => x.getAttribute('stroke') === '#f5c542'); if (!r) return null; const g = r.parentNode; return { x: +r.getAttribute('x'), w: +r.getAttribute('width'), texts: [...g.querySelectorAll('text')].map((t) => t.textContent) }; });
             const want = IN_ORDER[i];
-            check(tip && tip.texts[0] === want.title && tip.texts[1].startsWith(LABELS[i]) && Math.abs(tip.x + tip.w / 2 - xs[i]) < 0.01, 'tap dot ' + (i + 1) + ': details for "' + want.title + '" centred on that dot');
-            if (tip && (tip.x < 0 || tip.x + tip.w > 600)) console.log('  note: dot ' + (i + 1) + ' details box reaches ' + tip.x.toFixed(0) + '..' + (tip.x + tip.w).toFixed(0) + ' of 0..600 (cut off at the edge)');
+            const inside = tip && tip.x >= 0 && tip.x + tip.w <= 600, centred = tip && Math.abs(tip.x + tip.w / 2 - xs[i]) < 0.01;
+            check(tip && tip.texts[0] === want.title && tip.texts[1].startsWith(LABELS[i]) && inside && (centred || tip.x === 4 || tip.x + tip.w === 596), 'tap dot ' + (i + 1) + ': details for "' + want.title + '", centred on that dot unless that would cross the edge (T186), inside the chart' + (tip ? ' (' + tip.x.toFixed(0) + '..' + (tip.x + tip.w).toFixed(0) + ')' : ''));
             await page.evaluate((k) => { const gs = [...document.querySelectorAll('svg[viewBox="0 0 600 280"] g')].filter((g) => g.querySelector('circle[fill="#2d3748"]')); gs[k].dispatchEvent(new MouseEvent('click', { bubbles: true })); }, i);
             await sleep(100);
         }
