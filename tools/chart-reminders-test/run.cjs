@@ -21,7 +21,8 @@ const UID = 'test-uid-1';
 const TK = '0123456789abcdef0123456789abcdef01234567';
 const NOW = '2026-12-14T15:00:00Z'; // timezone UTC: today is Mon, Dec 14 2026
 const DIR_URL = 'https://exilir.net/classify/app/contact-directory.html';
-const GREEN = { light: '#0f766e', dark: '#2dd4bf' }; // the bell icon's green (clsColor)
+const GREEN = '#2dd4bf'; // inside the Chart card (dark in both themes) reminders use the bright green
+const BELL = { light: '#0f766e', dark: '#2dd4bf' }; // the bell green elsewhere on the page (clsColor)
 const YELLOW = '#f5c542';
 
 function appt(n, title, daysAhead, hour, min) {
@@ -142,7 +143,7 @@ const rgb = (hex) => 'rgb(' + [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2),
 async function run(browser, base) {
     for (const dark of [false, true]) {
         group = (dark ? 'dark' : 'light') + ' both kinds';
-        const green = dark ? GREEN.dark : GREEN.light;
+        const green = GREEN;
         const { context, page, st } = await open(browser, base, { dark });
         const c = await chart(page);
         check(st.feedReqs >= 1, 'the reminders were loaded');
@@ -157,7 +158,10 @@ async function run(browser, base) {
         check(!c.labels.some((l) => l.v === 'Dec 10' || l.v === 'Dec 12' || l.v === 'Jan 5'), 'past items and the 9th item are not plotted');
         check(c.more === 'Showing 8 of 9 \u2014 see calendar for more', '"Showing 8 of 9" (' + c.more + ')');
         const rs = c.dots.filter((d) => d.k === 'reminder'), as = c.dots.filter((d) => d.k === 'appointment');
-        check(rs.every((d) => d.stroke === green && d.fill === green), 'reminder dots are the bell green ' + green);
+        check(rs.every((d) => d.stroke === green && d.fill === green), 'reminder dots and rings are ' + green);
+        check(rs.length === 5 && rs.every((d) => d.stroke === '#2dd4bf' && d.fill === '#2dd4bf'), (dark ? 'dark' : 'light') + ': the reminder dot colour inside the chart is #2dd4bf');
+        const bell = await page.evaluate(() => { const s = document.querySelector('[data-cls="card"] svg'); return s ? s.getAttribute('fill') : null; });
+        check(bell === (dark ? BELL.dark : BELL.light), 'the bell green outside the chart is unchanged (' + bell + ')');
         check(as.every((d) => d.stroke === YELLOW && d.fill === YELLOW), 'appointment dots stay yellow');
         // the line and the area: appointments only
         check(c.linePts.length === 3 && c.linePts.every((p, i) => as[i] && p[0] === as[i].x && p[1] === as[i].y), 'the yellow line goes through the 3 appointments only');
