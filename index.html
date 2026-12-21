@@ -227,7 +227,7 @@ function AppointmentChart({appointments:ap,t}){
   var yS=h=>p.top+pH-((h-mn)/yr)*pH;
   var ds=s.map(a=>new Date(a.dateObj).getTime()),td=new Date();td.setHours(0,0,0,0);var tMs=td.getTime();
   var ad=ds.concat([tMs]),mnd=Math.min(...ad),mxd=Math.max(...ad),dr=mxd-mnd||86400000,dm=dr*0.08;
-  var xS=ms=>p.left+pW-((ms-(mnd-dm))/(dr+dm*2))*pW;
+  var xS=ms=>p.left+((ms-(mnd-dm))/(dr+dm*2))*pW;
   var pts=s.map(a=>({x:xS(new Date(a.dateObj).getTime()),y:yS(a.timeHour),appt:a})),tX=xS(tMs);
   var pD="";if(pts.length>1)pD=pts.map((pt,i)=>{if(i===0)return"M "+pt.x+" "+pt.y;var pv=pts[i-1],cx=(pv.x+pt.x)/2;return"C "+cx+" "+pv.y+","+cx+" "+pt.y+","+pt.x+" "+pt.y;}).join(" ");
   var aD=pts.length>1?pD+" L "+pts[pts.length-1].x+" "+(p.top+pH)+" L "+pts[0].x+" "+(p.top+pH)+" Z":"";
